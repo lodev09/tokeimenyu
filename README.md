@@ -28,7 +28,11 @@ The app finds Codex CLI through `PATH`, `/opt/homebrew/bin`, `/usr/local/bin`, o
 
 ## Install
 
-Download the latest app from [GitHub Releases](https://github.com/lodev09/tokeimenyu/releases), or build from source:
+```sh
+brew install --cask lodev09/tap/tokeimenyu
+```
+
+Or download the latest app from [GitHub Releases](https://github.com/lodev09/tokeimenyu/releases), or build from source:
 
 ```sh
 make install   # builds and copies to /Applications

@@ -17,6 +17,9 @@ jobs:
   release:
     # macOS 26 SDK required for the Liquid Glass MenuBarExtra appearance
     runs-on: macos-26
+    outputs:
+      version: ${{ steps.dmg.outputs.version }}
+      sha256: ${{ steps.dmg.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v4
 
@@ -80,7 +83,61 @@ jobs:
             --wait
           xcrun stapler staple dist/$APP.dmg
 
+      - name: Checksum DMG
+        id: dmg
+        run: |
+          echo "version=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(shasum -a 256 dist/$APP.dmg | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/$APP.dmg --title "$GITHUB_REF_NAME" --generate-notes
+
+  bump-cask:
+    name: Bump Homebrew cask
+    needs: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      VERSION: ${{ needs.release.outputs.version }}
+      SHA256: ${{ needs.release.outputs.sha256 }}
+      CASK: tap/Casks/tokeimenyu.rb
+    steps:
+      - name: Check out tap
+        uses: actions/checkout@v4
+        with:
+          repository: lodev09/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      # A slower run for an older tag must not roll the cask back.
+      - name: Check cask version
+        id: check
+        run: |
+          CURRENT="$(sed -n -E 's/^  version "([^"]*)"$/\1/p' "$CASK")"
+          if [ "$CURRENT" != "$VERSION" ] && printf '%s\n%s\n' "$CURRENT" "$VERSION" | sort -V -C; then
+            echo "bump=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Cask is at $CURRENT; skipping $VERSION"
+            echo "bump=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update cask
+        if: steps.check.outputs.bump == 'true'
+        run: |
+          sed -i -E \
+            -e "s/^  version \"[^\"]*\"$/  version \"$VERSION\"/" \
+            -e "s/^  sha256 \"[^\"]*\"$/  sha256 \"$SHA256\"/" \
+            "$CASK"
+          grep -q "^  version \"$VERSION\"$" "$CASK"
+          grep -q "^  sha256 \"$SHA256\"$" "$CASK"
+
+      - name: Push cask
+        if: steps.check.outputs.bump == 'true'
+        working-directory: tap
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "tokeimenyu $VERSION"
+          git push
